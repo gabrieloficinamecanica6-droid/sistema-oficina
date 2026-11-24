@@ -3,6 +3,20 @@ import {
 } from 'firebase/database';
 import { db } from './config';
 
+// 'AAAA-MM-DD' -> milissegundos ao MEIO-DIA local (o dia não volta por causa do fuso)
+export function dataLocalParaMs(str) {
+  if (typeof str === 'number') return str;
+  const [a, m, d] = String(str).split('-').map(Number);
+  return new Date(a, m - 1, d, 12, 0, 0).getTime();
+}
+
+const ROTULOS_ENTRADA = {
+  servico_avulso: 'Serviço avulso',
+  venda_peca: 'Venda de peça',
+  aporte: 'Aporte / dinheiro adicionado',
+  outros: 'Outros'
+};
+
 // Etapas do fluxo operacional de uma OS, ANTES de "finalizada" (que segue
 // significando "pago e entregue"). Isso é o que aparece como "status" na
 // página inicial: não iniciado -> em andamento -> pronto (aguardando pagamento).
@@ -691,7 +705,17 @@ export async function lancarDespesa({ categoria, descricao, valor, data }) {
     categoria,
     valor: Number(valor) || 0,
     descricao: descricao || CATEGORIAS_DESPESA_LABELS[categoria] || 'Despesa',
-    data: data ? new Date(data).getTime() : serverTimestamp()
+    data: data ? dataLocalParaMs(data) : serverTimestamp()
+  });
+}
+
+export async function lancarEntrada({ categoria, descricao, valor, data }) {
+  await push(ref(db, 'financeiro'), {
+    tipo: 'entrada',
+    categoria,
+    valor: Number(valor) || 0,
+    descricao: descricao || ROTULOS_ENTRADA[categoria] || 'Entrada',
+    data: data ? dataLocalParaMs(data) : serverTimestamp()
   });
 }
 
