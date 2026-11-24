@@ -14,6 +14,7 @@ const STATUS = {
   aprovado: { label: 'Aprovado', cls: 'text-oil-400 border-oil-500' },
   recusado: { label: 'Recusado', cls: 'text-red-400 border-red-500' }
 };
+const FORMAS = ['A combinar', 'PIX', 'Débito', 'Crédito', 'Dinheiro'];
 
 // ---------- datas (sempre no fuso LOCAL) ----------
 const p2 = (n) => String(n).padStart(2, '0');
@@ -30,103 +31,145 @@ const brl = (v) => `R$ ${Number(v || 0).toFixed(2).replace('.', ',')}`;
 const numeroFmt = (n) => String(n || 0).padStart(4, '0');
 
 const novoForm = () => ({
-  clienteNome: '', telefone: '', placa: '', modelo: '', descricao: '',
-  valorServico: '', observacoes: '', data: hojeLocal(), validade: somarDias(7), itens: []
+  clienteNome: '', telefone: '', placa: '', modelo: '', atendente: '', descricao: '',
+  valorServico: '', acrescimo: '', desconto: '', formaPagamento: 'A combinar',
+  observacoes: '', data: hojeLocal(), validade: somarDias(7), itens: []
 });
 const novoItem = () => ({ nome: '', quantidade: '1', valorUnit: '' });
 
-// ---------- PDF ----------
+// ---------- PDF (modelo: cabeçalho em caixa, tabela de itens, totais e assinaturas) ----------
 async function gerarPdfOrcamento(o) {
   const pdf = new jsPDF({ unit: 'mm', format: 'a4' });
-  let textoX = 14;
+  pdf.setTextColor(0, 0, 0);
+
+  // Cabeçalho em caixa: logo + dados da oficina + número
+  pdf.setDrawColor(120);
+  pdf.setLineWidth(0.3);
+  pdf.rect(14, 10, 182, 30);
+  let textoX = 18;
   if (OFICINA_INFO?.logoUrl) {
     try {
       const logo = await carregarImagemComoBase64(OFICINA_INFO.logoUrl);
-      pdf.addImage(logo, 14, 10, 30, 20);
-      textoX = 48;
+      pdf.addImage(logo, 16, 15, 30, 20);
+      textoX = 50;
     } catch (e) {
       console.warn('Não foi possível carregar a logo:', e);
     }
   }
-  pdf.setFontSize(16);
   pdf.setFont('helvetica', 'bold');
-  pdf.text(OFICINA_INFO?.nome || 'Oficina', textoX, 18);
+  pdf.setFontSize(13);
+  pdf.text(OFICINA_INFO?.nome || 'Oficina', textoX, 19);
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(9);
+  let yc = 25;
+  if (OFICINA_INFO?.endereco) {
+    pdf.splitTextToSize(String(OFICINA_INFO.endereco), 105).slice(0, 2).forEach((l) => { pdf.text(l, textoX, yc); yc += 4.5; });
+  }
+  if (OFICINA_INFO?.telefone) pdf.text(String(OFICINA_INFO.telefone), textoX, yc);
+  pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(11);
-  pdf.setFont('helvetica', 'normal');
-  pdf.text(`ORÇAMENTO Nº ${numeroFmt(o.numero)}`, textoX, 25);
-  const contato = [OFICINA_INFO?.telefone, OFICINA_INFO?.endereco].filter(Boolean).join('  |  ');
-  if (contato) { pdf.setFontSize(8); pdf.text(contato, textoX, 31); }
-  pdf.setDrawColor(200);
-  pdf.line(14, 35, 196, 35);
+  pdf.text(`Nº ${numeroFmt(o.numero)}`, 192, 19, { align: 'right' });
 
-  // Cliente / veículo
-  let y = 44;
-  pdf.setFontSize(10);
-  const linha = (rotulo, valor) => {
-    pdf.setFont('helvetica', 'bold'); pdf.text(rotulo, 14, y);
-    pdf.setFont('helvetica', 'normal'); pdf.text(String(valor || '—'), 42, y);
-    y += 6;
-  };
-  linha('Cliente:', o.clienteNome);
-  linha('Telefone:', o.telefone);
-  linha('Veículo:', [o.placa, o.modelo].filter(Boolean).join(' · '));
-  linha('Data:', formatarData(o.data));
-  linha('Válido até:', formatarData(o.validade));
+  // Título
+  pdf.setFontSize(14);
+  pdf.text('ORÇAMENTO (SEM VALOR FISCAL)', 105, 49, { align: 'center' });
 
-  // Serviço
-  y += 2;
-  pdf.setFont('helvetica', 'bold'); pdf.text('Serviço a executar', 14, y); y += 5;
-  pdf.setFont('helvetica', 'normal');
-  const desc = pdf.splitTextToSize(o.descricao || '—', 180);
-  pdf.text(desc, 14, y);
-  y += desc.length * 4.8 + 4;
-
-  // Peças
-  if (o.itens?.length) {
-    autoTable(pdf, {
-      startY: y,
-      head: [['Peça', 'Qtd', 'Valor unit.', 'Subtotal']],
-      body: o.itens.map((i) => [
-        i.nome, String(i.quantidade), brl(i.valorUnit), brl(i.quantidade * i.valorUnit)
-      ]),
-      theme: 'grid',
-      headStyles: { fillColor: [225, 4, 4] },
-      styles: { fontSize: 9 },
-      columnStyles: { 1: { halign: 'center' }, 2: { halign: 'right' }, 3: { halign: 'right' } },
-      margin: { bottom: 25 }
-    });
-    y = pdf.lastAutoTable.finalY + 8;
-  }
-
-  // Totais
-  if (y > 235) { pdf.addPage(); y = 20; }
-  const tot = (rotulo, valor, destaque) => {
-    pdf.setFont('helvetica', destaque ? 'bold' : 'normal');
-    pdf.setFontSize(destaque ? 12 : 10);
-    pdf.text(rotulo, 130, y);
-    pdf.text(valor, 196, y, { align: 'right' });
-    y += destaque ? 8 : 6;
-  };
-  tot('Mão de obra:', brl(o.valorServico));
-  tot('Peças:', brl(o.totalPecas));
-  tot('TOTAL:', brl(o.total), true);
-
-  if (o.observacoes) {
-    y += 2;
-    pdf.setFontSize(9); pdf.setFont('helvetica', 'bold'); pdf.text('Observações', 14, y); y += 5;
+  // Dados do cliente
+  const campo = (rotulo, valor, x, yy, maxW) => {
+    pdf.setFont('helvetica', 'bold'); pdf.setFontSize(9);
+    pdf.text(rotulo, x, yy);
+    const w = pdf.getTextWidth(rotulo) + 2;
     pdf.setFont('helvetica', 'normal');
-    pdf.text(pdf.splitTextToSize(o.observacoes, 180), 14, y);
-  }
+    pdf.text(String(valor || '—'), x + w, yy, maxW ? { maxWidth: maxW - w } : undefined);
+  };
+  let y = 58;
+  campo('Vendedor:', o.atendente, 14, y);   campo('Data:', formatarData(o.data), 120, y);
+  y += 6;
+  campo('Cliente:', o.clienteNome, 14, y);  campo('Válido até:', formatarData(o.validade), 120, y);
+  y += 6;
+  campo('Telefone:', o.telefone, 14, y);
+  campo('Veículo:', [o.placa, o.modelo].filter(Boolean).join(' · '), 120, y, 76);
+  y += 8;
 
-  // Rodapé em todas as páginas: sem valor fiscal
+  // Faixa: forma de pagamento
+  pdf.setFillColor(235, 235, 235);
+  pdf.rect(14, y - 4, 182, 7, 'F');
+  campo('Forma de pagamento:', o.formaPagamento || 'A combinar', 16, y + 1);
+  y += 9;
+
+  // Tabela de itens (serviço + peças)
+  const linhas = [];
+  let n = 1;
+  if (o.valorServico > 0 || o.descricao) {
+    linhas.push([String(n++), `Serviço: ${o.descricao || '—'}`, '1', 'SV', brl(o.valorServico), brl(o.valorServico)]);
+  }
+  (o.itens || []).forEach((i) => {
+    linhas.push([String(n++), i.nome, String(i.quantidade), 'UN', brl(i.valorUnit), brl(i.quantidade * i.valorUnit)]);
+  });
+  autoTable(pdf, {
+    startY: y,
+    head: [['Item', 'Descrição dos itens', 'Qtd', 'UN', 'Valor unit.', 'Valor total']],
+    body: linhas,
+    theme: 'grid',
+    headStyles: { fillColor: [235, 235, 235], textColor: [0, 0, 0], fontStyle: 'bold' },
+    styles: { fontSize: 9, lineColor: [180, 180, 180], textColor: [0, 0, 0] },
+    columnStyles: {
+      0: { cellWidth: 12, halign: 'center' },
+      2: { cellWidth: 14, halign: 'center' },
+      3: { cellWidth: 12, halign: 'center' },
+      4: { cellWidth: 28, halign: 'right' },
+      5: { cellWidth: 28, halign: 'right' }
+    },
+    margin: { left: 14, right: 14, bottom: 40 }
+  });
+  y = pdf.lastAutoTable.finalY + 8;
+  if (y > 212) { pdf.addPage(); y = 20; }
+
+  // Observação (esquerda) + totais (direita)
+  if (o.observacoes) {
+    pdf.setFont('helvetica', 'bold'); pdf.setFontSize(9);
+    pdf.text('Observação:', 14, y);
+    pdf.setFont('helvetica', 'normal');
+    pdf.text(pdf.splitTextToSize(o.observacoes, 105), 14, y + 5);
+  }
+  const bruto = o.totalBruto ?? ((o.valorServico || 0) + (o.totalPecas || 0));
+  const linhaTot = (rotulo, valor, yy, destaque) => {
+    pdf.setFont('helvetica', destaque ? 'bold' : 'normal');
+    pdf.setFontSize(destaque ? 11 : 9);
+    pdf.text(rotulo, 130, yy);
+    pdf.text(valor, 196, yy, { align: 'right' });
+  };
+  linhaTot('Total bruto:', brl(bruto), y);
+  linhaTot('Acréscimos (+):', brl(o.acrescimo), y + 6);
+  linhaTot('Descontos (-):', brl(o.desconto), y + 12);
+  pdf.setDrawColor(150);
+  pdf.line(130, y + 15, 196, y + 15);
+  linhaTot('Total líquido:', brl(o.total), y + 21, true);
+
+  // Espaço para assinaturas
+  const ys = 260;
+  pdf.setDrawColor(0);
+  pdf.setLineWidth(0.3);
+  pdf.line(20, ys, 95, ys);
+  pdf.line(115, ys, 190, ys);
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(9);
+  pdf.text('Ass. Vendedor', 57.5, ys + 5, { align: 'center' });
+  pdf.text('Ass. Cliente', 152.5, ys + 5, { align: 'center' });
+
+  // Rodapé em todas as páginas: sem valor fiscal, emissão e paginação
   const paginas = pdf.getNumberOfPages();
+  const emissao = new Date().toLocaleString('pt-BR');
   for (let i = 1; i <= paginas; i++) {
     pdf.setPage(i);
-    pdf.setDrawColor(200); pdf.line(14, 280, 196, 280);
+    pdf.setDrawColor(200);
+    pdf.line(14, 276, 196, 276);
     pdf.setFont('helvetica', 'bold'); pdf.setFontSize(9); pdf.setTextColor(150, 0, 0);
-    pdf.text('DOCUMENTO SEM VALOR FISCAL', 105, 286, { align: 'center' });
+    pdf.text('DOCUMENTO SEM VALOR FISCAL', 105, 281, { align: 'center' });
     pdf.setFont('helvetica', 'normal'); pdf.setFontSize(7); pdf.setTextColor(100, 100, 100);
-    pdf.text('Este documento não substitui nota fiscal e não possui validade fiscal ou tributária.', 105, 290, { align: 'center' });
+    pdf.text('Este documento não substitui nota fiscal e não possui validade fiscal ou tributária.', 105, 285, { align: 'center' });
+    pdf.text(`Emissão: ${emissao}`, 14, 291);
+    pdf.text(`Página ${i} de ${paginas}`, 196, 291, { align: 'right' });
     pdf.setTextColor(0, 0, 0);
   }
   pdf.save(`orcamento_${numeroFmt(o.numero)}.pdf`);
@@ -178,7 +221,10 @@ export default function Orcamentos() {
     setEditando(o);
     setForm({
       clienteNome: o.clienteNome || '', telefone: o.telefone || '', placa: o.placa || '',
-      modelo: o.modelo || '', descricao: o.descricao || '', valorServico: String(o.valorServico || ''),
+      modelo: o.modelo || '', atendente: o.atendente || '', descricao: o.descricao || '',
+      valorServico: String(o.valorServico || ''),
+      acrescimo: o.acrescimo ? String(o.acrescimo) : '', desconto: o.desconto ? String(o.desconto) : '',
+      formaPagamento: o.formaPagamento || 'A combinar',
       observacoes: o.observacoes || '', data: timestampParaInput(o.data), validade: timestampParaInput(o.validade),
       itens: (o.itens || []).map((i) => ({ nome: i.nome, quantidade: String(i.quantidade), valorUnit: String(i.valorUnit) }))
     });
@@ -242,6 +288,12 @@ export default function Orcamentos() {
               <input className={`${inputCls} uppercase`} value={form.placa} onChange={(e) => set('placa', e.target.value.toUpperCase())} /></div>
             <div><label className="text-[10px] text-zinc-500">Modelo</label>
               <input className={inputCls} value={form.modelo} onChange={(e) => set('modelo', e.target.value)} /></div>
+            <div><label className="text-[10px] text-zinc-500">Vendedor / atendente</label>
+              <input className={inputCls} value={form.atendente} onChange={(e) => set('atendente', e.target.value)} /></div>
+            <div><label className="text-[10px] text-zinc-500">Forma de pagamento</label>
+              <select className={inputCls} value={form.formaPagamento} onChange={(e) => set('formaPagamento', e.target.value)}>
+                {FORMAS.map((f) => <option key={f} value={f}>{f}</option>)}
+              </select></div>
             <div><label className="text-[10px] text-zinc-500">Data</label>
               <input className={inputCls} type="date" value={form.data} onChange={(e) => set('data', e.target.value)} /></div>
             <div><label className="text-[10px] text-zinc-500">Válido até</label>
@@ -251,8 +303,14 @@ export default function Orcamentos() {
           <div><label className="text-[10px] text-zinc-500">Serviço a executar *</label>
             <textarea rows={3} className={inputCls} value={form.descricao} onChange={(e) => set('descricao', e.target.value)} /></div>
 
-          <div><label className="text-[10px] text-zinc-500">Mão de obra (R$)</label>
-            <input className={inputCls} type="number" step="0.01" inputMode="decimal" value={form.valorServico} onChange={(e) => set('valorServico', e.target.value)} /></div>
+          <div className="grid grid-cols-3 gap-3">
+            <div><label className="text-[10px] text-zinc-500">Mão de obra (R$)</label>
+              <input className={inputCls} type="number" step="0.01" inputMode="decimal" value={form.valorServico} onChange={(e) => set('valorServico', e.target.value)} /></div>
+            <div><label className="text-[10px] text-zinc-500">Acréscimo (R$)</label>
+              <input className={inputCls} type="number" step="0.01" inputMode="decimal" value={form.acrescimo} onChange={(e) => set('acrescimo', e.target.value)} /></div>
+            <div><label className="text-[10px] text-zinc-500">Desconto (R$)</label>
+              <input className={inputCls} type="number" step="0.01" inputMode="decimal" value={form.desconto} onChange={(e) => set('desconto', e.target.value)} /></div>
+          </div>
 
           <div>
             <div className="flex items-center justify-between mb-1">
@@ -274,13 +332,15 @@ export default function Orcamentos() {
             </div>
           </div>
 
-          <div><label className="text-[10px] text-zinc-500">Observações</label>
+          <div><label className="text-[10px] text-zinc-500">Observação</label>
             <input className={inputCls} value={form.observacoes} onChange={(e) => set('observacoes', e.target.value)} /></div>
 
           <div className="bg-graphite-800 rounded-card p-3 text-sm space-y-1">
             <div className="flex justify-between text-zinc-400"><span>Mão de obra</span><span>{brl(totais.valorServico)}</span></div>
             <div className="flex justify-between text-zinc-400"><span>Peças</span><span>{brl(totais.totalPecas)}</span></div>
-            <div className="flex justify-between font-semibold text-zinc-50 pt-1 border-t border-graphite-600"><span>Total</span><span>{brl(totais.total)}</span></div>
+            <div className="flex justify-between text-zinc-400"><span>Acréscimo (+)</span><span>{brl(totais.acrescimo)}</span></div>
+            <div className="flex justify-between text-zinc-400"><span>Desconto (-)</span><span>{brl(totais.desconto)}</span></div>
+            <div className="flex justify-between font-semibold text-zinc-50 pt-1 border-t border-graphite-600"><span>Total líquido</span><span>{brl(totais.total)}</span></div>
           </div>
 
           <div className="flex gap-2">
@@ -326,20 +386,4 @@ export default function Orcamentos() {
 
             <div className="flex flex-wrap gap-2 mt-3">
               <button onClick={() => gerarPdfOrcamento(o)} className={btnCls}><FileDown size={13} /> PDF</button>
-              <button onClick={() => abrirWhatsApp(o)} className={btnCls}><MessageCircle size={13} /> WhatsApp</button>
-              {o.status === 'pendente' && (<>
-                <button onClick={() => editar(o)} className={btnCls}><Pencil size={13} /> Editar</button>
-                <button onClick={() => mudarStatus(o, 'aprovado')} className={`${btnCls} !border-oil-500 !text-oil-400`}><Check size={13} /> Aprovar</button>
-                <button onClick={() => mudarStatus(o, 'recusado')} className={`${btnCls} !border-red-500 !text-red-400`}><X size={13} /> Recusar</button>
-              </>)}
-              {o.status !== 'pendente' && (
-                <button onClick={() => mudarStatus(o, 'pendente')} className={btnCls}>Voltar p/ pendente</button>
-              )}
-              <button onClick={() => excluir(o)} className={`${btnCls} !text-red-400`}><Trash2 size={13} /></button>
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
+              <button onClick={() => abrirWhatsApp(o)} classNam
