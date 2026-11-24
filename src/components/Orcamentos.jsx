@@ -260,7 +260,6 @@ export default function Orcamentos() {
   }
 
   const visiveis = lista.filter((o) => filtro === 'todos' || o.status === filtro);
-
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between flex-wrap gap-2">
@@ -386,4 +385,20 @@ export default function Orcamentos() {
 
             <div className="flex flex-wrap gap-2 mt-3">
               <button onClick={() => gerarPdfOrcamento(o)} className={btnCls}><FileDown size={13} /> PDF</button>
-              <button onClick={() => abrirWhatsApp(o)} classNam
+              <button onClick={() => abrirWhatsApp(o)} className={btnCls}><MessageCircle size={13} /> WhatsApp</button>
+              {o.status === 'pendente' && (<>
+                <button onClick={() => editar(o)} className={btnCls}><Pencil size={13} /> Editar</button>
+                <button onClick={() => mudarStatus(o, 'aprovado')} className={`${btnCls} !border-oil-500 !text-oil-400`}><Check size={13} /> Aprovar</button>
+                <button onClick={() => mudarStatus(o, 'recusado')} className={`${btnCls} !border-red-500 !text-red-400`}><X size={13} /> Recusar</button>
+              </>)}
+              {o.status !== 'pendente' && (
+                <button onClick={() => mudarStatus(o, 'pendente')} className={btnCls}>Voltar p/ pendente</button>
+              )}
+              <button onClick={() => excluir(o)} className={`${btnCls} !text-red-400`}><Trash2 size={13} /></button>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
