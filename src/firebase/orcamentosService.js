@@ -26,7 +26,13 @@ export function calcularTotais(o) {
   const itens = o.itens || [];
   const totalPecas = itens.reduce((s, i) => s + (Number(i.quantidade) || 0) * (Number(i.valorUnit) || 0), 0);
   const valorServico = Number(o.valorServico) || 0;
-  return { totalPecas, valorServico, total: totalPecas + valorServico };
+  const totalBruto = totalPecas + valorServico;
+  const acrescimo = Number(o.acrescimo) || 0;
+  const desconto = Number(o.desconto) || 0;
+  return {
+    totalPecas, valorServico, totalBruto, acrescimo, desconto,
+    total: Math.max(0, totalBruto + acrescimo - desconto)
+  };
 }
 
 function montarDocumento(dados) {
@@ -44,8 +50,12 @@ function montarDocumento(dados) {
     modelo: (dados.modelo || '').trim(),
     descricao: (dados.descricao || '').trim(),
     observacoes: (dados.observacoes || '').trim(),
+    atendente: (dados.atendente || '').trim(),
+    formaPagamento: dados.formaPagamento || 'A combinar',
     itens,
-    ...calcularTotais({ itens, valorServico: dados.valorServico }),
+    ...calcularTotais({
+      itens, valorServico: dados.valorServico, acrescimo: dados.acrescimo, desconto: dados.desconto
+    }),
     data: dataParaTimestamp(dados.data),
     validade: dataParaTimestamp(dados.validade)
   };
