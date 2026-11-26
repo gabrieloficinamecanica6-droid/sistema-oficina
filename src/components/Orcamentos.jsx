@@ -189,11 +189,11 @@ function abrirWhatsApp(o) {
 const inputCls = 'w-full mt-0.5 bg-graphite-800 border border-graphite-600 rounded px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-torque-500';
 const btnCls = 'flex items-center gap-1 border border-graphite-600 hover:border-torque-500 text-zinc-200 text-xs px-2.5 py-1.5 rounded-card';
 
-export default function Orcamentos() {
+export default function Orcamentos( {iniciarComFormulario = false} ) {
   const [lista, setLista] = useState([]);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
-  const [aberto, setAberto] = useState(false);
+  const [aberto, setAberto] = useState(iniciarComFormulario);
   const [editando, setEditando] = useState(null);
   const [form, setForm] = useState(novoForm());
   const [salvando, setSalvando] = useState(false);
