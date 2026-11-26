@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { TrendingUp, TrendingDown, Bell, Plus, MessageCircle, Phone, ClipboardList, Wrench, CreditCard, Package } from 'lucide-react';
+import { TrendingUp, TrendingDown, Bell, Plus, MessageCircle, Phone, ClipboardList, Wrench, CreditCard, Package, FileText, X } from 'lucide-react';
 import {
   ouvirOSAtivas,
   obterResumoDashboard,
@@ -10,6 +10,7 @@ import {
 import { gerarLinkWhatsAppRevisao } from '../utils/whatsapp';
 import NovoChamadoModal from './NovoChamadoModal.jsx';
 import EditarOSModal from './EditarOSModal.jsx';
+import Orcamentos from './Orcamentos.jsx';
 
 // Não usamos spinner de tela cheia: o listener em tempo real (ouvirOSAtivas)
 // preenche a tabela assim que os dados chegam do RTDB, e o estado inicial
@@ -19,6 +20,7 @@ export default function Dashboard() {
   const [resumo, setResumo] = useState(null);
   const [revisoesPendentes, setRevisoesPendentes] = useState([]);
   const [modalAberto, setModalAberto] = useState(false);
+  const [orcamentoAberto, setOrcamentoAberto] = useState(false);
   const [osEditando, setOsEditando] = useState(null);
 
   async function carregarAlertas() {
@@ -48,14 +50,22 @@ export default function Dashboard() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-wrap gap-3">
         <h1 className="font-display text-3xl text-zinc-50 tracking-wide">PAINEL DA BANCADA</h1>
-        <button
-          onClick={() => setModalAberto(true)}
-          className="flex items-center gap-2 bg-torque-500 hover:bg-torque-400 text-graphite-950 font-semibold px-4 py-2 rounded-card transition-colors"
-        >
-          <Plus size={18} /> Novo Chamado
-        </button>
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            onClick={() => setOrcamentoAberto(true)}
+            className="flex items-center gap-2 border border-torque-500 text-torque-400 hover:bg-torque-500/10 font-semibold px-4 py-2 rounded-card transition-colors"
+          >
+            <FileText size={18} /> Novo Orçamento
+          </button>
+          <button
+            onClick={() => setModalAberto(true)}
+            className="flex items-center gap-2 bg-torque-500 hover:bg-torque-400 text-graphite-950 font-semibold px-4 py-2 rounded-card transition-colors"
+          >
+            <Plus size={18} /> Novo Chamado
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
@@ -182,6 +192,20 @@ export default function Dashboard() {
           onFechar={() => setModalAberto(false)}
           onSucesso={() => { setModalAberto(false); carregarAlertas(); }}
         />
+      )}
+
+      {orcamentoAberto && (
+        <div className="fixed inset-0 z-50 bg-graphite-950 overflow-y-auto">
+          <div className="max-w-5xl mx-auto p-4">
+            <button
+              onClick={() => setOrcamentoAberto(false)}
+              className="mb-4 flex items-center gap-1 text-sm border border-graphite-600 hover:border-torque-500 text-zinc-200 px-3 py-2 rounded-card"
+            >
+              <X size={16} /> Fechar
+            </button>
+            <Orcamentos iniciarComFormulario />
+          </div>
+        </div>
       )}
     </div>
   );
