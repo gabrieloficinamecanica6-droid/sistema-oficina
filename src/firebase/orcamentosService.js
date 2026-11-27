@@ -41,8 +41,11 @@ function montarDocumento(dados) {
     .map((i) => ({
       nome: String(i.nome).trim(),
       quantidade: Number(i.quantidade) || 1,
-      valorUnit: Number(i.valorUnit) || 0
+      valorUnit: Number(i.valorUnit) || 0,
+      custoUnit: Number(i.custoUnit) || 0
     }));
+
+
   return {
     clienteNome: dados.clienteNome.trim(),
     telefone: (dados.telefone || '').trim(),
