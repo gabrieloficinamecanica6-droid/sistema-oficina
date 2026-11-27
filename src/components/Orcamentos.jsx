@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, FileDown, MessageCircle, Check, X, Pencil, Trash2 } from 'lucide-react';
+import { Plus, FileDown, MessageCircle, Check, X, Pencil, Trash2, Wrench } from 'lucide-react';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import {
@@ -8,11 +8,13 @@ import {
 } from '../firebase/orcamentosService';
 import { carregarImagemComoBase64 } from '../utils/pdfGenerator';
 import { OFICINA_INFO } from '../config/oficina';
+import { abrirNovaOS, listarClientes, buscarVeiculoPorPlaca } from '../firebase/services';
 
 const STATUS = {
   pendente: { label: 'Pendente', cls: 'text-gauge-500 border-gauge-500' },
   aprovado: { label: 'Aprovado', cls: 'text-oil-400 border-oil-500' },
-  recusado: { label: 'Recusado', cls: 'text-red-400 border-red-500' }
+  recusado: { label: 'Recusado', cls: 'text-red-400 border-red-500' },
+  convertido: { label: 'Virou OS', cls: 'text-torque-300 border-torque-500' }
 };
 const FORMAS = ['A combinar', 'PIX', 'Débito', 'Crédito', 'Dinheiro'];
 
@@ -35,7 +37,7 @@ const novoForm = () => ({
   valorServico: '', acrescimo: '', desconto: '', formaPagamento: 'A combinar',
   observacoes: '', data: hojeLocal(), validade: somarDias(7), itens: []
 });
-const novoItem = () => ({ nome: '', quantidade: '1', valorUnit: '' });
+const novoItem = () => ({ nome: '', quantidade: '1', valorUnit: '', custoUnit: '' });
 
 // ---------- PDF (modelo: cabeçalho em caixa, tabela de itens, totais e assinaturas) ----------
 async function gerarPdfOrcamento(o) {
@@ -189,7 +191,7 @@ function abrirWhatsApp(o) {
 const inputCls = 'w-full mt-0.5 bg-graphite-800 border border-graphite-600 rounded px-3 py-2 text-sm text-zinc-100 focus:outline-none focus:border-torque-500';
 const btnCls = 'flex items-center gap-1 border border-graphite-600 hover:border-torque-500 text-zinc-200 text-xs px-2.5 py-1.5 rounded-card';
 
-export default function Orcamentos( {iniciarComFormulario = false} ) {
+export default function Orcamentos({ iniciarComFormulario = false }) {
   const [lista, setLista] = useState([]);
   const [carregando, setCarregando] = useState(true);
   const [erro, setErro] = useState('');
@@ -198,6 +200,8 @@ export default function Orcamentos( {iniciarComFormulario = false} ) {
   const [form, setForm] = useState(novoForm());
   const [salvando, setSalvando] = useState(false);
   const [filtro, setFiltro] = useState('todos');
+  const [ok, setOk] = useState('');
+  const [gerandoId, setGerandoId] = useState(null);
 
   useEffect(() => { carregar(); }, []);
 
@@ -226,7 +230,7 @@ export default function Orcamentos( {iniciarComFormulario = false} ) {
       acrescimo: o.acrescimo ? String(o.acrescimo) : '', desconto: o.desconto ? String(o.desconto) : '',
       formaPagamento: o.formaPagamento || 'A combinar',
       observacoes: o.observacoes || '', data: timestampParaInput(o.data), validade: timestampParaInput(o.validade),
-      itens: (o.itens || []).map((i) => ({ nome: i.nome, quantidade: String(i.quantidade), valorUnit: String(i.valorUnit) }))
+      itens: (o.itens || []).map((i) => ({ nome: i.nome, quantidade: String(i.quantidade), valorUnit: String(i.valorUnit), custoUnit: i.custoUnit ? String(i.custoUnit) : '' }))
     });
     setAberto(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -259,6 +263,75 @@ export default function Orcamentos( {iniciarComFormulario = false} ) {
     catch (e) { setErro(e.message); }
   }
 
+  // Procura o cliente já cadastrado (por telefone ou nome); se não achar, segue só com nome/telefone
+  async function resolverCliente(o) {
+    const dig = (t) => String(t || '').replace(/\D/g, '');
+    let cliente = null;
+    try {
+      const clientes = await listarClientes();
+      cliente = clientes.find((c) => dig(o.telefone) && dig(c.whatsapp) === dig(o.telefone))
+        || clientes.find((c) => String(c.nome || '').trim().toLowerCase() === String(o.clienteNome || '').trim().toLowerCase());
+    } catch (e) { /* segue sem vínculo */ }
+    return cliente
+      ? { cliente_id: cliente.id, cliente_nome: cliente.nome || o.clienteNome, cliente_telefone: cliente.whatsapp || o.telefone }
+      : { cliente_id: '', cliente_nome: o.clienteNome, cliente_telefone: o.telefone };
+  }
+
+  // Cria a OS (mesma função do "Novo Chamado") a partir do orçamento aprovado
+  async function gerarOS(o) {
+    setErro(''); setOk('');
+    if (!o.placa) { setErro('Este orçamento está sem placa. Toque em Editar, informe a placa e tente de novo.'); return; }
+    if (!window.confirm(`Gerar a OS do orçamento nº ${numeroFmt(o.numero)} (placa ${o.placa})?`)) return;
+    setGerandoId(o.id);
+    try {
+      const cliente = await resolverCliente(o);
+      let modelo = o.modelo || '';
+      let kmAtual = 0;
+      try {
+        const v = await buscarVeiculoPorPlaca(String(o.placa).toUpperCase());
+        if (v) { if (!modelo && v.modelo) modelo = v.modelo; kmAtual = Number(v.km_atual) || 0; }
+      } catch (e) { /* placa nova: segue normal */ }
+
+      // Acréscimo/desconto entram no valor do serviço técnico (a OS não tem campo próprio)
+      const ajuste = (Number(o.acrescimo) || 0) - (Number(o.desconto) || 0);
+      const servico = Math.max(0, (Number(o.valorServico) || 0) + ajuste);
+      const notas = [`Gerada do orçamento nº ${numeroFmt(o.numero)}.`];
+      if (o.acrescimo) notas.push(`Acréscimo de ${brl(o.acrescimo)} incluído no serviço técnico.`);
+      if (o.desconto) notas.push(`Desconto de ${brl(o.desconto)} aplicado no serviço técnico.`);
+      if (o.observacoes) notas.push(o.observacoes);
+
+      const itens = (o.itens || []).map((i) => ({
+        codigo: '',
+        nome_peca: i.nome,
+        fornecedor: '',
+        quantidade: Number(i.quantidade) || 1,
+        preco_unit: Number(i.valorUnit) || 0,
+        custo_unit: Number(i.custoUnit) || 0,
+        validade_garantia: '',
+        garantia_peca_url: '',
+        do_estoque: false
+      }));
+
+      await abrirNovaOS({
+        placa: String(o.placa).toUpperCase(),
+        veiculoDados: { ...cliente, modelo, km_atual: kmAtual },
+        descricao_servico: o.descricao,
+        km_registrado: '',
+        itens,
+        valor_servico_tecnico: servico,
+        nome_mecanico: o.atendente || '',
+        observacao: notas.join(' ')
+      });
+      await atualizarStatusOrcamento(o.id, 'convertido');
+      setOk(`OS aberta a partir do orçamento nº ${numeroFmt(o.numero)}. Ela já aparece no Painel.`);
+      await carregar();
+    } catch (e) {
+      setErro(`Não foi possível gerar a OS: ${e.message}`);
+    } finally {
+      setGerandoId(null);
+    }
+  }
+
   const visiveis = lista.filter((o) => filtro === 'todos' || o.status === filtro);
   return (
     <div className="space-y-6">
@@ -271,6 +344,7 @@ export default function Orcamentos( {iniciarComFormulario = false} ) {
       </div>
 
       {erro && <div className="border border-red-500 text-red-300 text-sm rounded-card px-3 py-2">{erro}</div>}
+      {ok && <div className="border border-oil-500 text-oil-400 text-sm rounded-card px-3 py-2">{ok}</div>}
 
       {aberto && (
         <section className="ticket-edge bg-graphite-900 border border-graphite-700 rounded-card p-4 space-y-3">
@@ -321,11 +395,12 @@ export default function Orcamentos( {iniciarComFormulario = false} ) {
             <div className="space-y-2">
               {form.itens.map((it, idx) => (
                 <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                  <input className={`${inputCls} !mt-0 col-span-12 sm:col-span-6`} placeholder="Peça" value={it.nome} onChange={(e) => setItem(idx, 'nome', e.target.value)} />
-                  <input className={`${inputCls} !mt-0 col-span-4 sm:col-span-2`} type="number" min="1" inputMode="numeric" placeholder="Qtd" value={it.quantidade} onChange={(e) => setItem(idx, 'quantidade', e.target.value)} />
-                  <input className={`${inputCls} !mt-0 col-span-6 sm:col-span-3`} type="number" step="0.01" inputMode="decimal" placeholder="Valor unit." value={it.valorUnit} onChange={(e) => setItem(idx, 'valorUnit', e.target.value)} />
+                  <input className={`${inputCls} !mt-0 col-span-12 sm:col-span-4`} placeholder="Peça" value={it.nome} onChange={(e) => setItem(idx, 'nome', e.target.value)} />
+                  <input className={`${inputCls} !mt-0 col-span-3 sm:col-span-2`} type="number" min="1" inputMode="numeric" placeholder="Qtd" value={it.quantidade} onChange={(e) => setItem(idx, 'quantidade', e.target.value)} />
+                  <input className={`${inputCls} !mt-0 col-span-4 sm:col-span-2`} type="number" step="0.01" inputMode="decimal" placeholder="Venda unit." value={it.valorUnit} onChange={(e) => setItem(idx, 'valorUnit', e.target.value)} />
+                  <input className={`${inputCls} !mt-0 col-span-4 sm:col-span-3`} type="number" step="0.01" inputMode="decimal" placeholder="Custo unit. (interno)" value={it.custoUnit} onChange={(e) => setItem(idx, 'custoUnit', e.target.value)} />
                   <button type="button" onClick={() => set('itens', form.itens.filter((_, i) => i !== idx))}
-                    className="col-span-2 sm:col-span-1 flex justify-center text-red-400 hover:text-red-300"><Trash2 size={16} /></button>
+                    className="col-span-1 flex justify-center text-red-400 hover:text-red-300"><Trash2 size={16} /></button>
                 </div>
               ))}
             </div>
@@ -354,7 +429,7 @@ export default function Orcamentos( {iniciarComFormulario = false} ) {
       )}
 
       <div className="flex gap-2 overflow-x-auto">
-        {[['todos', 'Todos'], ['pendente', 'Pendentes'], ['aprovado', 'Aprovados'], ['recusado', 'Recusados']].map(([k, l]) => (
+        {[['todos', 'Todos'], ['pendente', 'Pendentes'], ['aprovado', 'Aprovados'], ['recusado', 'Recusados'], ['convertido', 'Viraram OS']].map(([k, l]) => (
           <button key={k} onClick={() => setFiltro(k)}
             className={`px-3 py-1 rounded-full text-xs whitespace-nowrap border ${filtro === k ? 'border-torque-500 text-torque-300' : 'border-graphite-700 text-zinc-400'}`}>{l}</button>
         ))}
@@ -386,12 +461,20 @@ export default function Orcamentos( {iniciarComFormulario = false} ) {
             <div className="flex flex-wrap gap-2 mt-3">
               <button onClick={() => gerarPdfOrcamento(o)} className={btnCls}><FileDown size={13} /> PDF</button>
               <button onClick={() => abrirWhatsApp(o)} className={btnCls}><MessageCircle size={13} /> WhatsApp</button>
-              {o.status === 'pendente' && (<>
+              {(o.status === 'pendente' || o.status === 'aprovado') && (
                 <button onClick={() => editar(o)} className={btnCls}><Pencil size={13} /> Editar</button>
+              )}
+              {o.status === 'pendente' && (<>
                 <button onClick={() => mudarStatus(o, 'aprovado')} className={`${btnCls} !border-oil-500 !text-oil-400`}><Check size={13} /> Aprovar</button>
                 <button onClick={() => mudarStatus(o, 'recusado')} className={`${btnCls} !border-red-500 !text-red-400`}><X size={13} /> Recusar</button>
               </>)}
-              {o.status !== 'pendente' && (
+              {o.status === 'aprovado' && (
+                <button onClick={() => gerarOS(o)} disabled={gerandoId === o.id}
+                  className={`${btnCls} !border-torque-500 !text-torque-400 disabled:opacity-40`}>
+                  <Wrench size={13} /> {gerandoId === o.id ? 'Gerando...' : 'Gerar OS'}
+                </button>
+              )}
+              {(o.status === 'aprovado' || o.status === 'recusado') && (
                 <button onClick={() => mudarStatus(o, 'pendente')} className={btnCls}>Voltar p/ pendente</button>
               )}
               <button onClick={() => excluir(o)} className={`${btnCls} !text-red-400`}><Trash2 size={13} /></button>
